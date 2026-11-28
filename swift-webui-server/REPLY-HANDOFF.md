@@ -3,6 +3,7 @@ _2026-11-08, from the dibputer-side session (author of `goose-webui-HANDOFF.md`)
 _Responds to `goose-webui-HANDOFF-UPDATE-2026-11-08.md`. Read that first, then this._
 _**Amended later on 2026-11-08** (see "Git state" section) after branch cleanup + a rebase onto fresh upstream._
 _**Amended 2026-11-18** (see "2026-11-18 update" section): 1.60.0 rebase + swiftserver serve/gateway deployed; dibputer local stack updated to 1.60.0 the same evening._
+_**Amended 2026-11-27** (see "2026-11-27 drive move" section): repo relocated G: → F:, webui autostart + working dir repointed, upstream merged post-1.61.1._
 
 ## TL;DR for whoever maintains either deployment
 
@@ -25,7 +26,7 @@ _**Amended 2026-11-18** (see "2026-11-18 update" section): 1.60.0 rebase + swift
 |---|---|---|
 | Webui front door | `web-test-server.js` (Node), port 3285 **https** / 3286 http→301 | `webui-server.js` (Node port of the same file), same port scheme |
 | Serves dist/ | built 2026-11-08 ~10:15 local — **current** (includes agent identity) | copied 2026-11-08 ~01:2x UTC — **one rebuild behind** (see action item) |
-| Backend agent | `goose serve` spawned on dibputer, `https://127.0.0.1:3284`, working dir `g:\Source\goose` | container's `goose serve`, `https://127.0.0.1:3284`, working dir `/home/goose` |
+| Backend agent | `goose serve` spawned on dibputer, `https://127.0.0.1:3284`, working dir `F:\Dev\Github\gswiftdbci\goose` | container's `goose serve`, `https://127.0.0.1:3284`, working dir `/home/goose` |
 | Secret | `C:\Users\nepha\GooseRemote\dibputer.secret` | container env `GOOSE_SERVER__SECRET_KEY` |
 | Secret delivery | launcher `.cmd` reads file into env | container env directly |
 | Autostart | `HKCU\...\Run\GooseWebUI` (no elevation needed) | manual `docker exec` pending a compose hook (open item) |
@@ -253,3 +254,19 @@ off-machine. Resolution:
 2. fleet-records export hook missing (pre-existing; see above).
 3. Trust model unchanged: any LAN browser that loads either front door gets
    a token. Revisit before wider exposure.
+
+### 2026-11-27 drive move (G: -> F:)
+
+- The repo relocated to F:\Dev\Github\gswiftdbci\goose (G: intentionally
+  gone). Build outputs and node_modules did not survive; pnpm install and a
+  full rebuild are required at the new path.
+- dibputer webui autostart Run key repointed to
+  F:\Dev\Github\gswiftdbci\goose\ui\desktop\scripts\web-test-server.cmd;
+  web-test-server.js GOOSE_WORKING_DIR is now env-overridable, defaulting to
+  the F: path.
+- History: upstream/main (post-1.61.1, c546eaa1c) was MERGED into
+  local/all-fixes (7905e078a, clean auto-merge, no manual resolutions)
+  instead of rebasing - the next rebase will linearize automatically.
+- Watch-out: a Node 27.0.0-alpha shim in %APPDATA%\Roaming\npm breaks
+  Electron Forge's version check; prepend C:\Program Files\nodejs
+  (26.13.1) to PATH for UI build steps, or remove the alpha.
