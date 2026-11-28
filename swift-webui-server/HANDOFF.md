@@ -73,7 +73,7 @@ absent. Do not modify the desktop frontend beyond what already exists.
    which validates it is an absolute path **on the goosed host**. The renderer
    gets it from `window.appConfig.get('GOOSE_WORKING_DIR')`. The
    `/goose/config` endpoint must supply it, and the value must exist on the
-   machine running goosed (for dibputer: `g:\Source\goose`).
+   machine running goosed (for dibputer: `F:\Dev\Github\gswiftdbci\goose`; repo moved off G: on 2026-11-27).
 
 5. **Origin header (live bug #3).** goosed validates the WS handshake
    `Origin` header against its allowed-origins list and returns **403** for
@@ -183,7 +183,7 @@ curl -s -i --http1.1 \
 ## Current dibputer autostart (for reference / parity checks)
 
 - webui: `HKCU\...\Run\GooseWebUI` runs
-  `G:\Dev\repos\goose\ui\desktop\scripts\web-test-server.cmd` at logon
+  `F:\Dev\Github\gswiftdbci\goose\ui\desktop\scripts\web-test-server.cmd` at logon
 - goosed: still spawned by the desktop app today; an independent autostart
   (Task Scheduler, needs admin) would run the serve command above with the
   secret env set
