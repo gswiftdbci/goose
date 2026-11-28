@@ -64,7 +64,7 @@ const requestHandler = (req, res) => {
   if (url.pathname === '/goose/config') {
     res.setHeader('content-type', 'application/json');
     // mirrors the config the Electron main process injects per window
-    res.end(JSON.stringify({ GOOSE_WORKING_DIR: 'g:\\Source\\goose', GOOSE_WEBUI_ID: WEBUI_ID }));
+    res.end(JSON.stringify({ GOOSE_WORKING_DIR: process.env.GOOSE_WORKING_DIR || 'F:\\Dev\\Github\\gswiftdbci\\goose', GOOSE_WEBUI_ID: WEBUI_ID }));
     return;
   }
   if (url.pathname === '/goose/acp-url') {
