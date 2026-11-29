@@ -4,6 +4,7 @@ _Responds to `goose-webui-HANDOFF-UPDATE-2026-11-08.md`. Read that first, then t
 _**Amended later on 2026-11-08** (see "Git state" section) after branch cleanup + a rebase onto fresh upstream._
 _**Amended 2026-11-18** (see "2026-11-18 update" section): 1.60.0 rebase + swiftserver serve/gateway deployed; dibputer local stack updated to 1.60.0 the same evening._
 _**Amended 2026-11-27** (see "2026-11-27 drive move" section): repo relocated G: → F:, webui autostart + working dir repointed, upstream merged post-1.61.1._
+_**Amended 2026-11-29** (see "2026-11-28/29" section): swiftserver goose-server on 1.61.0-cuda with GPU passthrough for voice; gateway intentionally still 1.60.0._
 
 ## TL;DR for whoever maintains either deployment
 
@@ -270,3 +271,36 @@ off-machine. Resolution:
 - Watch-out: a Node 27.0.0-alpha shim in %APPDATA%\Roaming\npm breaks
   Electron Forge's version check; prepend C:\Program Files\nodejs
   (26.13.1) to PATH for UI build steps, or remove the alpha.
+
+### 2026-11-28/29: swiftserver goose-server -> 1.61.0 with GPU (voice)
+
+- goose-server now runs local/goose-server:1.61.0-0887c4733, a --features cuda
+  build (1.61.x wave incl. the four private security fixes). goose-gateway is
+  DELIBERATELY left on 1.60.0-9f05b1d8f (scope was serve only); a later
+  compose up -d goose-gateway adopts the new image, without GPU.
+- GPU: compose deploy.resources.reservations.devices nvidia on goose-server
+  only (count 1, capabilities [gpu]). Proven: goose --version=1.61.0, nvidia-smi
+  in-container (RTX 3070 Ti), whisper example logs "using CUDA device".
+  webui front door restarted after recreate (autostart item still open).
+- Build gotchas recorded (see swift-cuda-build.sh in GooseRemote):
+  1. trixie glibc 2.41 math.h sinpi/cospi clashes with CUDA 12.x nvcc ->
+     build in a python:3.12-slim-BOOKWORM container (driver-less host is fine
+     for compiling); runtime stays trixie (forward glibc).
+  2. trixie apt rejects the NVIDIA repo key (SHA1 policy since 2026-02-01);
+     bookworm accepts it. Runtime CUDA libs are NOT apt-installed in the image:
+     build-context ./build/cuda-libs (libcudart/libcublas/libcublasLt/
+     libcurand/libnvrtc, cp -L'd from the build container) + ENV
+     LD_LIBRARY_PATH=/usr/local/cuda-libs in the Dockerfile.
+  3. The Dockerfile's goose --version guard FAILS for a cuda build (no
+     libcuda.so.1 in the build sandbox) - replaced with test -s; the real
+     version check runs post-up via docker exec.
+  4. The --example test_whisper build re-compiles llama-cpp-sys-2 (different
+     feature unification) - budget 2x llama CUDA time, or skip the example.
+- Engine binary is ~1.3 GB (9-arch fatbins). Pinning CMAKE_CUDA_ARCHITECTURES
+  to 86-real would cut it most of the way for the 3070 Ti; not done yet.
+- whisper models: goose expects GGUFs under ~/.local/share/goose/models
+  (tiny = oxide-lab/whisper-tiny-GGUF model-tiny-q80.gguf); model-tiny is
+  now pre-seeded on the swiftserver goose home. Webui triggers downloads via
+  the dictation model list; first real use downloads the configured model.
+- fleet-records: mirror synced (98710b8) incl. Dockerfile + compose; the
+  post-receive export hook is still missing on the records server (pre-existing).
