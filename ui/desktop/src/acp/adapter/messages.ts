@@ -81,6 +81,13 @@ export function applyContentChunk(
       },
     };
     applyInferenceMeta(message, gooseMeta);
+    // #12748: a steer first seen from the server takes this create path, so seed the
+    // accumulator here too - otherwise the next chunk reaches
+    // reconcileLocalSteerTextChunk with an empty value and replaces content[0],
+    // dropping everything from the first chunk ('hello ' + 'world' -> 'world').
+    if (gooseMeta.steer && messageId && content.type === 'text') {
+      state.localSteerTextByMessageId.set(messageId, content.text);
+    }
     state.messages.push(message);
   }
 

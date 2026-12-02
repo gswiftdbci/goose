@@ -346,6 +346,48 @@ describe('createAcpSessionNotificationAdapter', () => {
         expect(firstContent(messages[0])).toMatchObject({ type: 'text', text: 'haha' });
       });
 
+      it('keeps server-first steer chunks in order when the first chunk creates the message (#12748)', () => {
+        const adapter = createAcpSessionNotificationAdapter();
+
+        // No local echo: this steer is first seen from the server, so the first chunk
+        // takes the create path. It must still seed the steer accumulator, otherwise
+        // the next chunk replaces content[0] and the 'hello ' prefix is lost.
+        let messages = expectOnlyMessagesChange(
+          adapter.apply(
+            acpUpdate({
+              sessionUpdate: 'user_message_chunk',
+              content: { type: 'text', text: 'hello ' },
+              _meta: {
+                goose: {
+                  messageId: 'steer-1',
+                  steer: true,
+                },
+              },
+            } as SessionNotification['update'])
+          )
+        );
+
+        expect(firstContent(messages[0])).toMatchObject({ type: 'text', text: 'hello ' });
+
+        messages = expectMessagesAndLocalSteerConfirmation(
+          adapter.apply(
+            acpUpdate({
+              sessionUpdate: 'user_message_chunk',
+              content: { type: 'text', text: 'world' },
+              _meta: {
+                goose: {
+                  messageId: 'steer-1',
+                  steer: true,
+                },
+              },
+            } as SessionNotification['update'])
+          ),
+          'steer-1'
+        );
+
+        expect(firstContent(messages[0])).toMatchObject({ type: 'text', text: 'hello world' });
+      });
+
       it('maps image and thinking chunks to existing message content shapes', () => {
         const imageAdapter = createAcpSessionNotificationAdapter();
 

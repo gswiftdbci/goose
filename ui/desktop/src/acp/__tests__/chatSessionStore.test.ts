@@ -504,6 +504,30 @@ describe('acpChatSessionStore', () => {
     expect(steered?.content[0]).toMatchObject({ type: 'text', text: 'hello' });
   });
 
+  it('shows steered text once when pickup streams in two chunks (#12748)', () => {
+    const currentSessionId = sessionId('session-1');
+    const localSteerMessage = {
+      ...message('steer-1', 'hello world'),
+      metadata: { userVisible: true, agentVisible: true, steer: true },
+    };
+
+    acpChatSessionActions.applyAcpSessionNotification(
+      queuedSteerNotification(currentSessionId, 'steer-1')
+    );
+    acpChatSessionActions.addPendingLocalSteerMessage(currentSessionId, localSteerMessage);
+
+    // The pickup arrives as two chunks. Each one replaces the accumulated steer
+    // text, so the bubble must read 'hello world' - not the local echo doubled.
+    acpChatSessionActions.applyAcpSessionNotification(
+      userSteerChunkNotification(currentSessionId, 'steer-1', 'hello ')
+    );
+    const snapshot = acpChatSessionActions.applyAcpSessionNotification(
+      userSteerChunkNotification(currentSessionId, 'steer-1', 'world')
+    );
+    const steered = snapshot.messages.find((item) => item.id === 'steer-1');
+    expect(steered?.content[0]).toMatchObject({ type: 'text', text: 'hello world' });
+  });
+
   it('stores active run ids from session info notifications', () => {
     const currentSessionId = sessionId('session-1');
 
