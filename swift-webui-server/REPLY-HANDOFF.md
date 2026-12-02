@@ -348,7 +348,7 @@ off-machine. Resolution:
   ` = 'G:\Dev\repos\goose'` and would have aborted with "build outputs missing". Repointed to
   `F:\Dev\Github\gswiftdbci\goose` in `update-goose-locals.ps1`, `goosed-run.cmd`,
   `goosed-service.cmd`, `restart-goose-stack.cmd`, `Goose-Desktop.ps1`, `setup-service.ps1`,
-  `e2e_run.ps1`. (`fix-wip-*.ps1` scratch helpers still name G:.)
+  `e2e_run.ps1`. (`fix-wip-commit.ps1` and `fix-wip-source.ps1` were repointed in a 2026-12-01 22:37 follow-up; a full sweep of `GooseRemote` live scripts (`*.ps1`/`*.cmd`/`*.bat`/`*.sh`, `.bak-*` excluded) now returns zero `G:` refs, and tracked repo files were already clean.)
 - Added `update-goose-locals.ps1 -Check`: preflight that prints both sides (source vs live versions,
   engine sha, live goose/Goose proc counts) with **no writes and no kills**. Use it before every deploy.
 - Manifest: `C:\Users\nepha\GooseRemote\STAGING-1.61.0-fb66995a9.md` (hashes, apply, rollback, checklist).
