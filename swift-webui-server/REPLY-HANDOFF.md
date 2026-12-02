@@ -348,7 +348,7 @@ off-machine. Resolution:
   ` = 'G:\Dev\repos\goose'` and would have aborted with "build outputs missing". Repointed to
   `F:\Dev\Github\gswiftdbci\goose` in `update-goose-locals.ps1`, `goosed-run.cmd`,
   `goosed-service.cmd`, `restart-goose-stack.cmd`, `Goose-Desktop.ps1`, `setup-service.ps1`,
-  `e2e_run.ps1`. (`fix-wip-commit.ps1` and `fix-wip-source.ps1` were repointed in a 2026-12-01 22:37 follow-up; a full sweep of `GooseRemote` live scripts (`*.ps1`/`*.cmd`/`*.bat`/`*.sh`, `.bak-*` excluded) now returns zero `G:` refs, and tracked repo files were already clean.)
+  `e2e_run.ps1`. (`fix-wip-commit.ps1` and `fix-wip-source.ps1` were repointed at 22:37, then **deleted at 22:43** as obsolete one-off WIP-surgery helpers (they only ran `git stash push`). A full sweep of `GooseRemote` live scripts (`*.ps1`/`*.cmd`/`*.bat`/`*.sh`, `.bak-*` excluded) returns zero `G:` refs; tracked repo files were already clean. `g:` survives only in historical records - `openhands.json`, `chats-backup-20261023\*.json`, `profile\logs\startup\*.json` - deliberately NOT rewritten, since they are transcripts of what actually happened.)
 - Added `update-goose-locals.ps1 -Check`: preflight that prints both sides (source vs live versions,
   engine sha, live goose/Goose proc counts) with **no writes and no kills**. Use it before every deploy.
 - Manifest: `C:\Users\nepha\GooseRemote\STAGING-1.61.0-fb66995a9.md` (hashes, apply, rollback, checklist).
@@ -393,3 +393,52 @@ off-machine. Resolution:
   them means the full Linux path: bundle fb66995a9 -> bookworm CUDA build -> compose build -> recreate
   serve + gateway together.
 - webui autostart-after-recreate hook on swiftserver (needs Dib's sudo).
+
+### cargo gates run on Windows (2026-12-01 22:43-23:05) - read this before trusting either gate here
+
+- ``cargo clippy --all-targets -- -D warnings`` **cannot pass on Windows on this tree**, and not because of
+  the fork. 14 promoted lints, every one in a file our patch set never touches, all of the shape
+  "unconditional import/fn whose only consumer sits behind ``#[cfg(unix)]``":
+  ``goose-mcp/src/subprocess.rs:1`` (``OnceLock``; used only inside ``#[cfg(not(windows))] user_login_path``),
+  ``goose/src/providers/codex_acp.rs:101-102``, ``goose/tests/permission_persistence.rs:1-2``,
+  ``goose-cli/src/commands/session.rs:4`` + ``update.rs:436``,
+  ``goose/src/agents/platform_extensions/summarize.rs:521``, ``developer/shell.rs:832``, ``developer/mod.rs:300``,
+  ``goose/src/hooks/mod.rs:1170,1178``.
+- Plain ``cargo clippy --all-targets`` (no ``-D``) exits **0**, 18 warnings, and **zero of them land on a
+  fork-touched Rust file** (``goose-cli/src/cli.rs``, ``goose/src/acp/mcp_app_proxy.rs``,
+  ``goose/src/acp/transport/mod.rs``, ``goose/src/providers/inventory/mod.rs``,
+  ``goose/tests/acp_transport_auth_test.rs``, ``oi-kit-provider-types/src/retry.rs``). I tried a one-line
+  ``#[cfg(not(windows))]`` gate on the ``OnceLock`` import, confirmed it fmt-clean, then **reverted it**:
+  fixing 1 of 14 fork-diverges an upstream file for nothing. If we want a green ``-D warnings`` gate, run it
+  on Linux (the swiftserver build container or WSL), not here.
+- ``cargo test -p goose --no-fail-fast``: **2234 passed / 85 failed** over 40 targets. The failures are
+  POSIX-shaped, all in upstream code:
+  1. hardcoded ``/tmp/test_acp_write.txt`` in ``tests/acp_common_tests/mod.rs:314`` -> ``test_write_file``
+     fails in both ``acp_server_test`` and ``acp_provider_test``;
+  2. tests that spawn POSIX binaries -> ``failed to run auth command 'echo': program not found``
+     (``custom_provider_command_auth_test`` x2) and ``failed to spawn 'true'`` (13 ``claude_code`` tests);
+  3. shell/process-tree semantics -> ``developer_shell_cleanup::successful_shell_exit_preserves_background_descendant``
+     (note upstream once reverted "mcp(win): full Windows Job Object cleanup wiring", #10013);
+  4. hooks needing ``sh`` -> ``hooks::tests`` x8 plus the 31 ``agents::state_machine::tests::hooks_lifecycle``
+     and ``agent_reply`` cases (assertion shape: hook event count ``left: 0, right: 1``);
+  5. CRLF vs LF -> ``plugins::tests::updates_git_backed_plugin`` (``---\r\nname: audit`` vs ``---\nname``);
+  6. mock paths built with Windows separators -> ``providers::gcpauth`` x5
+     (``"/home/testuser\\gcloud\\application_default_credentials.json": No matching expectation``);
+  7. two tests need a test MCP extension to register tools and get nothing here ->
+     ``acp_custom_requests_test::test_app_tool_call_applies_extension_mutation`` and
+     ``agent::...live_tool_result_projects_user_content_but_persists_canonical_result``
+     ("Tool 'mcp-fixture__get_audience_content' was not available").
+  **Zero failures in fork-touched modules**, and a filtered run over them is green:
+  ``cargo test -p goose --lib -- acp:: dictation mcp_app_proxy`` -> 344 passed / 0 failed;
+  ``cargo test -p oi-kit-provider-types --lib -- retry`` -> 9 passed / 0 failed.
+- Count is not stable: the lib target reported 75 failed, then 78 on the ``--no-fail-fast`` rerun - timing
+  sensitive under parallel Windows execution. Don't treat the delta as signal.
+- ``cargo test -p goose`` alone **fail-stops at the lib target**, so integration targets never run; use
+  ``--no-fail-fast`` if you want the whole picture.
+- ``crates/goose/tests/acp_transport_auth_test.rs`` is ``#![cfg(feature = "acp-http")]`` and therefore
+  compiles to **zero tests** under ``cargo test -p goose`` default features. CI reaches it via the explicit
+  no-default-features set (``ci.yml:230``, which includes ``acp-http``). Anything running that file by hand
+  must pass ``--features acp-http`` or it silently tests nothing.
+- Upstream's only Windows CI job (``ci.yml`` ``rust-build-windows``) runs ``cargo build --target
+  x86_64-pc-windows-msvc`` - **no tests, no clippy**. ``cargo test --locked`` runs on ubuntu. So there is no
+  upstream Windows baseline to diff against; the numbers above are platform noise, not regression evidence.
