@@ -5,6 +5,7 @@ _**Amended later on 2026-11-08** (see "Git state" section) after branch cleanup 
 _**Amended 2026-11-18** (see "2026-11-18 update" section): 1.60.0 rebase + swiftserver serve/gateway deployed; dibputer local stack updated to 1.60.0 the same evening._
 _**Amended 2026-11-27** (see "2026-11-27 drive move" section): repo relocated G: → F:, webui autostart + working dir repointed, upstream merged post-1.61.1._
 _**Amended 2026-11-29** (see "2026-11-28/29" section): swiftserver goose-server on 1.61.0-cuda with GPU passthrough for voice; gateway intentionally still 1.60.0._
+_**Amended 2026-12-01/02** (see the 2026-12-02 section at the end): fork rebased clean onto upstream 8c075f52d; dibputer engine+desktop deployed to that build; swiftserver GATEWAY moved to the 1.61.0-cuda image WITH its own GPU reservation.
 
 ## TL;DR for whoever maintains either deployment
 
@@ -304,3 +305,91 @@ off-machine. Resolution:
   the dictation model list; first real use downloads the configured model.
 - fleet-records: mirror synced (98710b8) incl. Dockerfile + compose; the
   post-receive export hook is still missing on the records server (pre-existing).
+
+---
+
+## 2026-12-02 (session of 2026-12-01) - rebase onto 8c075f52d, dibputer deployed, gateway GPU-fixed
+
+### Fork / git
+- `local/all-fixes` rebased onto `upstream/main` **8c075f52d** - **clean, zero conflicts**, 23 patches
+  (22 replayed + one rebuilt-dist commit). `git range-diff`: 21 byte-identical, **1 adapted**:
+  `acp: support remote MCP app clients when serving with --allow-lan` now lands on top of upstream's
+  `fix(acp): compare mcp_app_proxy secrets in constant time` (#13778) - the merged `store_guest_html`
+  keeps upstream `token_matches` + our `state.allow_remote` gate + our nonce/TTL/LRU guest store.
+  That file is now the only known live divergence in Rust; expect the same cheap resolution next time.
+- Upstream is at v1.61.1 with **no newer tag**; we are 0 behind main. All 5 `Merge commit from fork`
+  security commits verified present by ancestry **and** by content (tests/acp_fork_session_test.rs exists,
+  `ui/desktop/.env` gone, `dotenv` out of desktop package.json, EXECUTABLE_KEY stripped on session load).
+  NB the v1.61.0/v1.61.1 *tag SHAs* are not ancestors of our branch - release-branch shape, not a gap.
+- Force-pushed with an explicit lease: `origin/local/all-fixes` fce69b8ca -> fb66995a9, and
+  `backup/local-all-fixes-20261201-pre-rebase` (= fce69b8ca) pushed as off-box insurance.
+  **Fork default branch `main` is still 0003f0bba** - always pick `local/all-fixes` as the base when
+  opening anything from this fork.
+
+### Windows build + deploy (executed by Dib 2026-12-01 22:01 MST)
+- `scripts\build-all-locals.ps1`, default features. Engine `target\release\goose.exe` 168.3 MB
+  sha256 `984F337B6DD0B899...`; desktop `out\Goose-win32-x64` 238.5 MB sha256 `88ECD0A623F99DD1...`.
+  The packaged desktop's embedded `resources\bin\goose.exe` was verified **byte-identical** to the
+  target build - the bundle cannot ship a stale engine.
+- `cargo fmt --all --check` clean, `pnpm run typecheck` clean, no build errors.
+- Deployed and verified live: `GooseRemote\bin\goose.exe` = 1.61.0 (same sha as the build), running as
+  pid on :3284 with `serve --platform desktop --enable-scheduler --host 0.0.0.0 --port 3284 --tls --allow-lan`;
+  `/status` -> HTTP 200; webui :3285 and :3286 -> 200; GooseServe task Ready;
+  `desktop-fork\dist-windows` = v1.61.0. Rollback copies: `bin\goose.exe.old` (11/18 1.60.0) and
+  `desktop-fork\dist-windows.old` (11/18 1.60.0).
+- **Version-string trap:** these binaries say `1.61.0` because upstream never bumped the crate version
+  after the 1.61.1 tag. Read them as "main @ 8c075f52d", not as "the old 1.61.0 swiftserver build".
+- `ui/desktop/dist` asset hashes are **non-deterministic between vite runs** (same source, different
+  `App-*.js` names). Either commit the churn or `git restore` the bundle - do not assume two builds
+  produce a clean tree.
+
+### Host tooling fixes (C:\Users\nepha\GooseRemote, each with .bak-20261202T045640Z-pre-drivefix)
+- The Nov-27 drive-move pass missed the deploy path: `update-goose-locals.ps1` still had
+  ` = 'G:\Dev\repos\goose'` and would have aborted with "build outputs missing". Repointed to
+  `F:\Dev\Github\gswiftdbci\goose` in `update-goose-locals.ps1`, `goosed-run.cmd`,
+  `goosed-service.cmd`, `restart-goose-stack.cmd`, `Goose-Desktop.ps1`, `setup-service.ps1`,
+  `e2e_run.ps1`. (`fix-wip-*.ps1` scratch helpers still name G:.)
+- Added `update-goose-locals.ps1 -Check`: preflight that prints both sides (source vs live versions,
+  engine sha, live goose/Goose proc counts) with **no writes and no kills**. Use it before every deploy.
+- Manifest: `C:\Users\nepha\GooseRemote\STAGING-1.61.0-fb66995a9.md` (hashes, apply, rollback, checklist).
+- **Stale engine on PATH:** `C:\Users\nepha\.local\bin\goose.exe` is an **upstream 1.57.0** install
+  (built 10/28) that has `--allowed-origin` but **not** our `--allow-lan`; it reproduces the two
+  `unexpected argument '--allow-lan'` lines in `goosed-serve.log` verbatim. Those lines predate this
+  deploy (the live service is verified working), but anything typing bare `goose` gets 1.57.0.
+  Consider replacing it with the fork build or deleting it.
+
+### swiftserver gateway (the item held since 2026-11-29)
+- `goose-gateway` recreated on **local/goose-server:1.61.0-0887c4733** (same image as goose-server, so
+  no new build and no extra disk - the 5.59 GB image was already present). Container Up, restartcount 0,
+  `goose --version` = 1.61.0 inside.
+- **The GPU reservation is now mandatory on the gateway too, and this is not a preference:**
+  `ldd /usr/local/bin/goose` resolves `libcuda.so.1 => /lib/x86_64-linux-gnu/libcuda.so.1`, which the
+  nvidia runtime only injects when the device grant exists. The compose the 2026-11-29 pass left behind
+  pointed gateway at the CUDA image with **no** `deploy` block -> it would have crash-looped on exec.
+  Added the nvidia stanza (count 1, capabilities [gpu]) to `goose-gateway`. Backup
+  `docker-compose.yml.bak-20261202T043833Z-pre-gw-161`; the 1.60.0-9f05b1d8f image is still on the host
+  as the rollback target.
+- Verified functionally, not just by process: gateway's own `goose` pid holds an ESTABLISHED TLS session
+  to `149.154.166.110:443` (Telegram) and `config.yaml` still carries `gateway_pairings` ->
+  `state: paired`. Grant costs nothing: GPU memory unchanged at **7451/8192 MiB** after the recreate.
+- **Do not trust `goose gateway status` in these containers** - it prints `telegram: stopped (0 paired
+  users)` even while the long-poll is live, because a compose-foreground start never populates the
+  registry that command reads. Read the socket or `docker logs` instead.
+- Open risk, untouched because it is shared state: gateway and goose-server both bind `./home:/home/goose`,
+  so they share one `config.yaml` - currently `voice_dictation_provider: local` +
+  `LOCAL_WHISPER_MODEL: medium`. `medium` under CUDA will not fit in the ~740 MiB left on the 3070 Ti
+  (vLLM pilot holds 4930 MiB). If Telegram voice notes are meant to work, drop the shared model to
+  `base`/`tiny` or free VRAM - the change hits both containers.
+- fleet-records mirror synced: commit **48b858f**, host and mirror `docker-compose.yml` sha256 identical
+  (`e87cdba7...`). The post-receive `refresh-records-export.sh` hook is still missing (pre-existing)
+  so the derived export stays stale; the repo remains authority.
+
+### Still open
+- `cargo clippy --all-targets -- -D warnings` and `cargo test -p goose` on the rebased tree - not run.
+- dibputer local engine has **no config at all** (`C:\Users\nepha\.config\goose` absent) - local
+  Whisper would still be CPU here (AMD card, candle has no Vulkan/ROCm backend); GPU transcription remains
+  a swiftserver job.
+- swiftserver still runs the **0887c4733** (2026-11-27) engine, i.e. without the 8 commits above. Getting
+  them means the full Linux path: bundle fb66995a9 -> bookworm CUDA build -> compose build -> recreate
+  serve + gateway together.
+- webui autostart-after-recreate hook on swiftserver (needs Dib's sudo).
