@@ -442,3 +442,139 @@ off-machine. Resolution:
 - Upstream's only Windows CI job (``ci.yml`` ``rust-build-windows``) runs ``cargo build --target
   x86_64-pc-windows-msvc`` - **no tests, no clippy**. ``cargo test --locked`` runs on ubuntu. So there is no
   upstream Windows baseline to diff against; the numbers above are platform noise, not regression evidence.
+
+## 2026-12-10 (session of 2026-12-09) - rebase onto 1e8021b9d, first real Linux gates, swiftserver serve -> 1.63.0-13f8dcb68
+
+Worked from **dib-ubuntu** (dual-boot, not WSL) for the first time, which is what made the
+Linux gates possible. Repo path there is the same NTFS tree mounted at `/mnt/winf`.
+
+### Rebase: 26 patches onto upstream/main 1e8021b9d (v1.62.0 released 2026-12-04; main now 1.63.0-dev)
+
+Clean, zero conflicts, and `git range-diff` reported **all 26 patches `=`** - byte-identical,
+no adaptation, unlike the 8c075f52d pass where the `--allow-lan` MCP-app patch had to be
+rewritten onto upstream's `token_matches`. 26 ahead / 0 behind. New tip `13f8dcb68`.
+Both predicted overlap files (`providers/inventory/mod.rs`, `ui/desktop/src/main.ts`) landed
+non-adjacent. Verified the hybrid still reads
+`if !token_matches(Some(&body.secret), &state.secret_key)` -> `if !state.allow_remote && !peer_addr_is_loopback(&peer_addr)`
+-> nonce UUID -> `GUEST_HTML_TTL_SECS`/LRU -> `guest_url` in `crates/goose/src/acp/mcp_app_proxy.rs`.
+
+Nothing upstream touched our areas this time: `-S` over the new 27 commits returns **zero** for
+dictation, whisper, candle, local-inference, cuda, vulkan, mcp-app, allow_lan. Windows artifacts
+are still `standard | cuda` only (`bundle-windows.yml` unchanged) - the AMD/Vulkan verdict and the
+"no point without a local GGUF model" verdict both still hold. Security advisories unchanged (4,
+newest trio 2026-11-26, all already ancestors + content-verified). v1.62.0 shipped #13778
+constant-time `mcp_app_proxy` compare, which we already had.
+
+### PR #14004 is OUR OWN steer fix, filed upstream 2026-12-03 - and it is a superset
+
+Same `getStreamedSteerMessageIds()` gate as our `5333dffc1`, restructured, **plus two files we do
+not have**: `adapter/messages.ts` (a steer this client never drew records its first chunk, so the
+second appends instead of replacing - `'hello '` + `'world'` was showing `world`) and
+`adapter/shared.ts`. Still open, still unmerged, so keep `5333dffc1`. But if it merges, adopt the
+messages.ts part locally first or the rebase will silently drop a fix we want.
+
+### The Linux gates - this is the correction to the 2026-12-02 note
+
+```
+cargo clippy --all-targets -- -D warnings   ->  exit 0, 0 warnings, 1m59s
+cargo test  -p goose --no-fail-fast         ->  2471 passed / 2 failed / 16 ignored
+```
+
+**Clippy passes on Linux with zero code changes.** That retroactively confirms the 14 Windows
+lints were upstream `#[cfg(not(windows))]`-gated consumers invisible to Linux-only CI - not fork
+defects - and that reverting the one-line `OnceLock` probe was the right call. Gate here:
+`rustc 1.99.0` matches `rust-toolchain.toml`; `GOOSE_DISABLE_KEYRING=1`; work in an **ext4
+worktree**, never build on the NTFS mount.
+
+The 2 failures are **not ours and not new**:
+- `agents::extension_manager::tests::successful_mutation_is_persisted_when_another_mutation_fails`
+- `acp_custom_requests_test::test_app_tool_call_applies_extension_mutation`
+
+Both fail deterministically 3/3 **in isolation**, identically on **pure upstream 1e8021b9d** and on
+our previous base **8c075f52d** (already shipped as the 1.61.0 deploy). The fork touches neither
+file and does not touch `Cargo.lock` or any manifest. Two root-cause theories were tested and
+**eliminated**: a stub `rg` on PATH (ripgrep really is absent here) and an empty `HOME` to hide the
+developer config (so not upstream #13603's class). Root cause still unknown - do not spend a session
+re-deriving it, and do not treat it as a rebase blocker.
+
+### swiftserver: serve is now local/goose-server:1.63.0-13f8dcb68
+
+Bundle: `git bundle create f.bundle 8c075f52d..local/all-fixes-1630` -> 7,978,857 B, sha256
+`074c22c4530bddf5...`, prerequisite `8c075f52d` already on the server, fetched as a **new ref**
+(`local/all-fixes-13f8dcb68`) leaving the build checkout alone until the script moved it. Build
+`6m22s`, 0 warnings, incremental **only because `/home/goose/cuda-target` (11 G) survived** - keep it.
+Staged binary 1,310,053,784 B, sha256 `3aaeed59acedd679...`, reports `1.63.0` (no version-string
+trap this time) and accepts `--allow-lan`.
+
+**The image bakes only the engine** (`COPY --from=goose-dist goose /usr/local/bin/goose`). A
+swiftserver serve deploy therefore does **not** need `ui/desktop/dist` rebuilt. The committed dist
+is stale by exactly one upstream renderer commit (b4eda20b2 recipe deep links) and that only
+matters for the dibputer desktop artifact.
+
+`GOOSE_CHANNEL: v1.61.1` was left alone deliberately - the compose header records that the
+Dockerfile no longer reads it.
+
+Deploy result: serve recreated `--no-deps`, Up, restartcount 0, `/status` 200 `ok`, `ldd` unresolved
+libs 0, `libcuda.so.1 => /lib/x86_64-linux-gnu/libcuda.so.1` under the nvidia grant, GPU visible
+in-container, 3 session dir entries intact, rollback images `1.61.0-0887c4733` + `1.60.0-9f05b1d8f`
+both on disk.
+
+**goose-gateway was left offline on purpose** (Dib). It had been `Exited (143)` since 2026-12-07,
+so the deploy script never starts/builds/recreates it - it only asserts the state is unchanged at
+the end. Its compose stanza WAS retagged to the same image, so whenever it is started it comes up
+on 1.63.0 with the nvidia reservation it already has. Its *container* still names the old image,
+so `docker start goose-gateway` would resurrect 1.61.0 - use `docker compose up -d goose-gateway`.
+
+### Fleet-records mirror: drift found and closed
+
+`container-toolset/docker-compose.yml` was **one line behind the host**: `./otherhome:/otherhome`
+on goose-server, added on the host 2026-12-06 20:06Z with no mirror commit (host sha `7c57c98f...`
+vs mirror `e87cdba7...` recorded on 2026-12-02). Mirror commit `a2cf4fb` carries both that line and
+this retag; host and mirror are now byte-identical at sha `1f649a56...`. Still cannot run
+`refresh-records-export.sh` - the pre-receive/post-receive hook target is missing, pre-existing,
+repo is the authority.
+
+### Two live-state surprises (someone else worked this fleet)
+
+- `voice_dictation_provider` on swiftserver is now **`model`**, not `local` (config.yaml 2026-12-10
+  04:41Z), plus a new `voice_dictation_preferred_mic: communications`. So the 2026-12-02
+  `LOCAL_WHISPER_MODEL: medium -> base` change is currently **inert** - local whisper is not the
+  active transcriber. Do not "restore" `local` without asking Dib.
+- `goose-build-cuda-parked` was **Exited (0) for 7 days**, not running. `docker start` revived it and
+  the CUDA 12.9.86 / cmake 3.25.1 / glibc 2.36 / libclang-14 toolchain was fully intact; re-parked
+  after the build. Starting it is required and not destructive.
+
+### Host-side git hazard on the NTFS mount (read before any Ubuntu git work)
+
+From Ubuntu, `git status` on `/mnt/winf/.../goose` reported **2251 modified files**. Real cause:
+blobs are LF, the NTFS working tree is CRLF, and the Windows global `core.autocrlf=true` hides that
+there but not here. `git diff --ignore-cr-at-eol` and `-c core.autocrlf=input status` are both
+clean. **A `git add -A` from Ubuntu would commit 2251 files as CRLF and poison the fork.** Fixed by
+`git config core.autocrlf input` on the repo (keeps status honest and does not rewrite checkouts).
+Also had to set repo-local `user.name`/`user.email` (`gswiftdbci` / `gswift@dbcirrigation.com`) -
+Ubuntu had no identity and the rebase refused to commit.
+
+### Scripts staged on swiftserver (all re-keyed off the 9e990950d drafts, which were never run)
+
+`home/local/swift-build-13f8dcb68.sh`, `home/local/swift-compose-patch-serve-1630.py` (dry-run by
+default, needs `--apply`), `home/local/swift-deploy-serve-13f8dcb68.sh` (serve-only, `--no-deps`,
+asserts gateway untouched). Three bugs in the superseded drafts, now fixed, that would have bitten:
+`git branch -f` cannot move the branch the current worktree has checked out (use
+`git checkout --force <new-branch>`); the parked container has **no `git` binary** (verify the bind
+mount by inode instead); `docker inspect` needs `.HostConfig.RestartPolicy.Name`, and
+`.State.Health` does not exist on these containers at all - under `set -e` a bad template aborts
+the rest of the script (that's exactly what happened at step 3 of the first deploy run; everything
+before it had already succeeded, so only the trailing checks needed re-running by hand).
+
+### Still open
+
+- **Windows-side branch not yet synced**: `local/all-fixes` in the NTFS tree is still `9e990950d`
+  (a branch checked out in another worktree can't be force-updated). From Windows:
+  `git fetch origin && git reset --hard origin/local/all-fixes`. Until then `build-all-locals.ps1`
+  compiles 1.61.0-era sources.
+- Windows desktop artifact rebuild for 1.63.0 + a `chore(webui): rebuild dist bundle` commit.
+- Push used the fine-grained PAT at `~/github-gswiftdbci.txt`; it needed **Contents: Read and
+  write**, which was missing (API said `push: true` because that field reports the *account's* role
+  on the repo, not the token's grant - trust a write probe instead). Token never entered
+  `.git/config`, a remote URL, or the reflog: one-shot inline `credential.helper`. File is now 0600.
+- `/home/dib/goose-server/home/local/doctor-20261029` (2.3 GB) still unidentified.
