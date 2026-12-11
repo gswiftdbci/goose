@@ -578,3 +578,80 @@ before it had already succeeded, so only the trailing checks needed re-running b
   on the repo, not the token's grant - trust a write probe instead). Token never entered
   `.git/config`, a remote URL, or the reflog: one-shot inline `credential.helper`. File is now 0600.
 - `/home/dib/goose-server/home/local/doctor-20261029` (2.3 GB) still unidentified.
+
+---
+
+## 2026-12-11 — upstream check, HOLD decision
+
+Upstream state at check time: `upstream/main` = **69c60d3ab**, +16 commits past our base 1e8021b9d.
+
+- **v1.63.0 was released 2026-12-10T16:52Z.** Tag `v1.63.0` -> `b36eb94b2` ("chore(release): open
+  release branch for 1.63.0"), which is **not on main** (release branch, since deleted).
+  `merge-base(v1.63.0, 1e8021b9d)` = `93805ef5c` with **exactly one commit on each side** -> our
+  1.63.0 builds (swiftserver serve, acer deb) are content-equivalent to the official release.
+  Corroboration: official `goose_1.63.0_amd64.deb` = 140.7 MB vs ours 140,731,880 B.
+- **#14004 (ours) MERGED** as `a560b038a`. Fork patch `b04ac8caf` is now a strict subset of upstream
+  (theirs adds `ui/desktop/src/acp/adapter/messages.ts` + `shared.ts`) -> **drop it** on the next
+  rebase; patch count 26 -> 25.
+- **#14150 merged** (`_goose` CallToolResult._meta for MCP App) — touches `acp/response_builder.rs`,
+  our patch area. **#14059 merged** = security hardening (sanitize Unicode tags in MCP tool
+  definitions at discovery). No new GHSA: advisories still the 2026-11-26 trio, all already in our
+  tree. **#14202 open** (threat-pattern prefilter).
+- Adjacent to the keeper work: **#13956 merged** (retry legacy stdio handshake after disconnect),
+  **#14093 open** (restart stdio extensions that exit mid-session), **#13980 merged** (session resume
+  keyed on provider+model), **#13953 merged** (Windows shell-cleanup inherited pipes).
+- **#11684 / #12132 unchanged since 2026-10-18 / 10-19.** `git log -S` over `1e8021b9d..upstream/main`
+  for `ActiveRunDropGuard` and `detach_connection` returns **empty** -> no engine fix is coming.
+  The keeper design in `swift-webui-server/BACKEND-CONTROL-HANDOFF.md` (`2a91a38ff`) stands as written.
+
+**DECISION (Dib): HOLD.** Do not rebase onto 69c60d3ab. Rebase **once onto the v1.63.1 tag** when it is
+cut (release PR **#14177** open; other open release PRs: #14041 1.62.1, #13829 1.61.2, #13687 1.60.3,
+#13558 1.59.3, #13396 1.58.2 — the release train is long and stale).
+
+Why hold is cheap-but-not-free to skip: unlike the 1e8021b9d pass (26/26 clean), these files are touched
+by both our patches and the new range:
+
+```
+Cargo.lock
+crates/goose/src/acp/response_builder.rs
+crates/goose/src/agents/services.rs
+crates/goose/src/config/declarative_providers.rs
+crates/goose/src/model_config.rs
+crates/goose/src/providers/canonical_cost.rs
+crates/goose/src/providers/gcpvertexai.rs
+crates/goose/src/providers/inventory/mod.rs
+crates/goose/tests/developer_shell_capture_limit.rs
+crates/oi-kit-bindings/src/bindings.rs
+crates/oi-kit-providers/src/anthropic.rs
+documentation/docs/getting-started/providers.md
+ui/desktop/src/acp/chatSessionStore.ts
+ui/desktop/src/acp/sessionNotificationAdapter.ts
+ui/desktop/src/preload.ts
+```
+
+### Next-rebase checklist (at the v1.63.1 tag)
+
+1. `git fetch upstream --tags`; record the tag's commit.
+2. Backup branch, then in `/home/dib/git/goose-rebase` (ext4, worktree-local `core.symlinks=true`):
+   `git rebase --onto <v1.63.1> 1e8021b9d local/all-fixes-1630`.
+3. Drop `b04ac8caf` in the same pass; prove the rest with `git range-diff 1e8021b9d..3bd1859cb <tag>..<newtip>`.
+4. Resolve the collisions above; #14122 (models.dev provider list) is the largest single risk.
+5. Gates, Linux authoritative: `cargo clippy --all-targets -- -D warnings` then
+   `GOOSE_DISABLE_KEYRING=1 cargo test -p goose --no-fail-fast`. The two
+   `extension_manager::tests` failures are upstream-identical (proven 2026-12-10) — not ours.
+6. Rebuild engine + standard-variant deb; rebuild the swiftserver CUDA binary; deploy **serve only**
+   (gateway stays exited unless explicitly released).
+7. Re-sync the NTFS tree: `git -c core.autocrlf=true reset --hard origin/local/all-fixes`.
+
+### Still open, unanswered by Dib
+
+- **Updater kill-switch.** Packaged fork builds point at upstream's release feed
+  (`ui/desktop/src/utils/autoUpdater.ts:355-364`, called at `main.ts:2525`; `UPDATES_ENABLED = true`;
+  auto-download on unless `GOOSE_DISABLE_AUTO_DOWNLOAD`). Upstream now serves 1.62.0 **and** 1.63.0, so a
+  fork build at a lower version is eligible to be silently replaced by upstream. `%LOCALAPPDATA%\goose-updater`
+  is absent -> nothing downloaded yet. Options: flip `UPDATES_ENABLED` in a fork patch / retarget
+  `app-update.yml` to `gswiftdbci/goose` (requires publishing our own releases) / set the env var in the
+  GooseRemote launch scripts.
+- Windows-side `scripts/build-all-locals.ps1` run **without** `-SkipEngine`, then commit the rebuilt
+  `ui/desktop/dist` (still stale at our current tip).
+- swiftgoose keeper implementation per BACKEND-CONTROL-HANDOFF.md §4.
