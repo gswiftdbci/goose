@@ -655,3 +655,58 @@ ui/desktop/src/preload.ts
 - Windows-side `scripts/build-all-locals.ps1` run **without** `-SkipEngine`, then commit the rebuilt
   `ui/desktop/dist` (still stale at our current tip).
 - swiftgoose keeper implementation per BACKEND-CONTROL-HANDOFF.md §4.
+
+---
+
+## 2026-12-16 — upstream re-check: the HOLD premise is obsolete, plus a live fork bug
+
+`upstream/main` = **aef2817a3**; **32 commits** past our base 1e8021b9d (16 were new since Dec 11).
+
+### CORRECTION to the Dec 11 entry
+`#14004` was **not our PR**. Its author is **Yixuan Zhong** (`a560b038a`, merged 2026-12-11T14:29Z); the
+`gswiftdbci` account has **0** PRs upstream (`search/issues?q=is:pr+author:gswiftdbci` -> total 0). Our
+local patch `b04ac8caf` (Garrett Swift, 2026-12-09) is an **independent** fix for the same
+queuedSteer bug. Upstream's version is a superset and overlaps our files exactly
+(`chatSessionStore.ts`, `sessionNotificationAdapter.ts`, plus `adapter/messages.ts`, `adapter/shared.ts`,
+2 extra test files). Conclusion is unchanged — **drop `b04ac8caf` at the next rebase, take theirs** —
+but do not describe it as an accepted upstream contribution from us.
+
+### The HOLD checkpoint moved: v1.63.1 is never coming
+No `v1.63.1` tag was ever cut and `upstream/release/1.63.1` is **deleted**; `#14177` (1.63.1) is still
+open but untouched since 2026-12-10. Main went straight to **`1.64.0`** (`829188786`, #14242), and
+**`#14266 chore(release): release version 1.64.0` is open** (upd 2026-12-15, head `360f14ee4` = main +1
+/ -3, so it trails current main slightly). Cadence 1.61.0 -> 1.62.0 (Dec 4) -> 1.63.0 (Dec 10) says
+**v1.64.0 lands within days**. New rebase target: **the `v1.64.0` tag**, not 1.63.1. Still 14 open
+release PRs (1.59.3/1.60.3/1.61.2/1.62.1/1.63.1 all abandoned-in-place).
+
+### Collisions for that rebase: 24 files (15 code + 9 version-bump churn)
+Version-bump noise from #14242: `Cargo.toml`, `ui/desktop/package.json`, `ui/goose-acp/package.json`,
+`ui/goose-acp-client/package.json`, `ui/goose-binary/*/package.json` (5). Real code collisions unchanged:
+`Cargo.lock` (now also #14175 replacing yanked serde 1.0.229), `acp/response_builder.rs`,
+`agents/services.rs` (only #14122), `config/declarative_providers.rs`, `model_config.rs`,
+`providers/{canonical_cost,gcpvertexai,inventory/mod}.rs`, `tests/developer_shell_capture_limit.rs`,
+`oi-kit-bindings/src/bindings.rs`, `oi-kit-providers/src/anthropic.rs`, `documentation/.../providers.md`,
+`ui/desktop/src/acp/{chatSessionStore,sessionNotificationAdapter}.ts`, `ui/desktop/src/preload.ts`.
+**Good news: `acp/mcp_app_proxy.rs` has 0 upstream changes since our base** — patch 12 stays clean.
+Renderer drift is now **7 commits** since our base, so the committed `ui/desktop/dist` is further stale.
+
+### Keeper design: unchanged, but attention is arriving
+`git log -S` over `69c60d3ab..upstream/main` for `ActiveRunDropGuard` and `detach_connection`: **empty**.
+Only `ef0e0d7a7` (#14200, fresh OTel trace per ACP prompt) touches `acp/server.rs`. #11684 and #12132
+still frozen at Oct 18/19. **But** #13838 got a maintainer comment 2026-12-15 (jamadeo):
+*"We should handle a killed connection during inference"* — first sign anyone intends to fix the class.
+Read `BACKEND-CONTROL-HANDOFF.md` §3-§4 as still authoritative.
+
+### LIVE BUG IN THE SHIPPED DEB (and in current upstream): "Prevent Sleep" is inert
+`ui/desktop`: `powerSaveBlocker.start` appears **0 times**, `powerSaveBlocker.stop` **3 times**
+(`main.ts:1470`, `:2132`, `:3125`). The setting persists (`main.ts:2125`, getter `:2152`, allowlisted
+`:1942`) and the UI still advertises it (`AppSettingsSection.tsx:53-55`, `settings.preventSleep.*`), but
+**no blocker is ever created** — the start path was dropped in refactor #5706. Open PR **#14248**
+(chapai, +754/-49, fixes #14246) restores it with `src/powerSaveBlocker.ts` + `acp/runWakelock.ts` +
+`utils/wakelock.ts`, tracking `wanted` vs `held` per window. It touches `main.ts`, `preload.ts`,
+`chatSessionStore.ts` — all files we patch, so adopt it rather than inventing our own.
+Operational relevance: #13838's reporter narrowed their freeze to **Modern Standby during an in-flight
+LLM request**. On a laptop that means a suspend mid-turn drops the ACP socket -> `ActiveRunDropGuard`
+cancels. So the acer needs *both* the keeper (client disconnects) and real sleep inhibition.
+Interim, no code: don't trust the toggle; verify with `systemd-inhibit --list` and hold an assertion
+yourself, e.g. `systemd-inhibit --what=sleep:idle:handle-lid-switch --who=Goose --why="agent run" --mode=block sleep`.
