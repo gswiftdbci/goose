@@ -710,3 +710,45 @@ LLM request**. On a laptop that means a suspend mid-turn drops the ACP socket ->
 cancels. So the acer needs *both* the keeper (client disconnects) and real sleep inhibition.
 Interim, no code: don't trust the toggle; verify with `systemd-inhibit --list` and hold an assertion
 yourself, e.g. `systemd-inhibit --what=sleep:idle:handle-lid-switch --who=Goose --why="agent run" --mode=block sleep`.
+
+### DECISION (Dib, 2026-12-16): rebase at the **v1.64.0 tag**; take upstream's wakelock fix
+
+Confirmed facts behind it:
+- #14248 head = **`72c4fb419`** (1 commit, +754/-49), **open, `mergeable_state: blocked`** (11 review
+  comments, needs approval), created 2026-12-15. Its base `15cda9321` *is* inside the 1.64.0 release
+  branch (`360f14ee4`), but that branch already trails main by 3 commits, so expect it to **miss v1.64.0**.
+- `git merge-tree --write-tree upstream/main refs/tmp/pr14248` -> **clean**.
+- `git merge-tree --write-tree HEAD refs/tmp/pr14248` -> conflicts in exactly
+  `ui/desktop/src/acp/chatSessionStore.ts`, `sessionNotificationAdapter.ts`,
+  `__tests__/chatSessionStore.test.ts` — and `git log 1e8021b9d..HEAD -- <those files>` shows all three
+  are touched by **only `b04ac8caf`**. So dropping that patch (already decided) resolves the conflict.
+  No add/add collisions on its new files; `main.ts` (our `e5e1ddffa`) merges without conflict.
+
+Fetched refs live in the **shared** object store (the ext4 tree is a worktree of the NTFS repo), so they
+survive without GitHub access: `refs/tmp/pr14248`, `refs/tmp/pr11668`. To move this to a git-bundle
+engine (swiftserver), bundle the rebased branch *after* the cherry-pick — the picked commit is local.
+
+Procedure for the rebase pass (do it in `/home/dib/git/goose-rebase`, ext4):
+
+```
+git fetch upstream --tags
+TAG=v1.64.0                          # confirm: git rev-parse $TAG^{commit}
+git branch backup/all-fixes-pre-1640 d82fffcd9        # current tip, rollback ref
+git rebase --onto $TAG 1e8021b9d local/all-fixes-1630 --no-verify
+#   -> while editing the todo, DROP b04ac8caf (upstream a560b038a supersedes it: 26 -> 25 patches)
+#   -> expect conflicts in the 15 real-code files listed in the Dec 16 entry; #14122 is the big one
+git cherry-pick 72c4fb419            # wakelock fix, should apply clean; becomes fork patch #26
+git range-diff 1e8021b9d..d82fffcd9 $TAG..HEAD        # prove fidelity; only b04ac8caf should be absent
+# gates (Linux authoritative):
+cargo clippy --all-targets -- -D warnings
+GOOSE_DISABLE_KEYRING=1 cargo test -p goose --no-fail-fast   # 2 extension_manager failures are upstream-identical
+# then rebuild: engine -> ui/desktop/src/bin/goose -> ELECTRON_ARCH=x64 GOOSE_DESKTOP_LINUX_VARIANT=standard pnpm run make
+# and the swiftserver CUDA binary; deploy ONLY on explicit release. Re-sync NTFS with
+#   git -c core.autocrlf=true reset --hard origin/local/all-fixes
+```
+
+Once #14248 is in, the Settings -> **Prevent Sleep** toggle finally does something and the
+`systemd-inhibit` workaround on the acer can be dropped. Revisit if upstream merges it (then the
+cherry-pick becomes a no-op — check `git merge-base --is-ancestor 72c4fb419 $TAG` first).
+
+Still awaiting Dib: updater kill-switch; keeper detached-permission policy.
