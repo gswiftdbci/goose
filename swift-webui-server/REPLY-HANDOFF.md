@@ -752,3 +752,59 @@ Once #14248 is in, the Settings -> **Prevent Sleep** toggle finally does somethi
 cherry-pick becomes a no-op — check `git merge-base --is-ancestor 72c4fb419 $TAG` first).
 
 Still awaiting Dib: updater kill-switch; keeper detached-permission policy.
+
+---
+
+## 2026-12-17 — rebased onto **v1.64.0** and built the stamped fork deb
+
+Trigger: v1.64.0 released 2026-12-17T17:58:54Z (47 assets). Dib's rule from Dec 16 was
+"rebase when 1.64 is released, take their fix" -> done same day.
+
+**Rebase**: `git rebase --onto v1.64.0 1e8021b9d local/all-fixes-1630` (ext4 worktree).
+The non-interactive form ignored my `GIT_SEQUENCE_EDITOR`, so `b04ac8caf` hit first and conflicted;
+`git rebase --skip` then dropped it and the remaining **30 patches applied with zero conflicts**.
+Backups: `backup/all-fixes-pre-1640` = `c41b92ce9`.
+- `range-diff 1e8021b9d..c41b92ce9 v1.64.0..HEAD` -> **29 `=`, 1 `-` (b04ac8caf), 1 `!`**
+- The `!` is `Local fork WIP: allow-lan serve and configured-model reasoning fallback`
+  (`ac78ccf27` -> `31215f9b2`): upstream `#14122` added `catalog_provider_id()` around our hunk in
+  `providers/inventory/mod.rs`. Semantics re-verified: `fallback_reasoning` param at `:1199`, applied
+  at `:1231`, guard comment intact.
+- `mcp_app_proxy.rs` hybrid logic intact (17 signature hits); 0 upstream commits touched it.
+
+**Adopted #14248** (wakelock) as cherry-pick of `72c4fb419` -> fork patch, head `6e3843074`.
+Applied clean. Verified it is *really* wired: `main.ts:993` injects Electron's `powerSaveBlocker` into
+`createPowerSaveBlockerManager`, and `chatSessionController.ts:195/230` acquire/release per agent run.
+**Caveat: the PR is still OPEN (`blocked` on reviews).** If upstream later merges a revised version we
+will diverge -> re-check `git merge-base --is-ancestor 72c4fb419 <new-tag>` at the next rebase.
+
+**Gates** (`/home/dib/gates-1640/`, node 24.22.3 / pnpm 10.30.3 via hermit):
+clippy `--all-targets -- -D warnings` = **0** (2m21s) · `cargo test -p goose` = **2273 passed, 1 failed**
++ 1 integration failure (`test_app_tool_call_applies_extension_mutation`) — **the same two** as the
+2026-12-10 baseline and already proven upstream-identical · `pnpm install --frozen-lockfile` = 0 ·
+`typecheck` = 0 · vitest = 0.
+
+**Artifacts** (in `/home/dib/out`, plus `ui/desktop/out/make/...`):
+- `goose_1.64.0+fork1_amd64.deb` 140,724,680 B, `Version: 1.64.0+fork1`, sha256 `225c3d23910de142…`
+- `Goose-linux-x64-1.64.0+fork1.zip` sha256 `2e41dce8186a5613…`
+- Verified in-archive: `resources/bin/goose` 213,833,488 B == staged engine, `--version` **1.64.0**;
+  `chrome-sandbox` `-rwsr-xr-x root/root`; `Exec=/usr/lib/goose/Goose %U` target exists;
+  engine strings `mcp-app-guest` x4 + `allow_lan` x2 (our patches); asar strings
+  `prevent-app-suspension`, `because the agent run finished`, `setWakelock` (the adopted fix) and
+  `goose:goosehints` (our webui).
+- **Why the stamp**: upstream's own `goose_1.64.0_amd64.deb` is the same package name and, without a
+  suffix, the same version -> dpkg can't distinguish them and an explicit install of upstream's file
+  would silently replace ours. `dpkg --compare-versions 1.64.0+fork1 gt 1.64.0` is true, so ours wins.
+  Built by `scripts/build-deb-linux.sh` (transient `npm pkg set`, restored via trap + `git checkout`;
+  verified byte-lossless). Note `electron-forge make` must be invoked **directly** — via `pnpm run make`
+  the `--` separator turns `--targets` into a positional arg and the RPM maker then aborts the run.
+
+**New in 1.64 worth remembering**: `#14122` provider list from the models.dev catalog added a REQUIRED
+`featured: boolean` to the ACP provider type and changed `crates/goose/acp-schema.json` -> **the webui
+bundle and the engine must be upgraded together** (swiftserver's image bakes only the engine).
+`#14020` makes dictation "submit" fire only when it is the whole utterance. `#13980` keys session resume
+on provider AND model. `#14059` sanitizes Unicode tags in MCP tool definitions. `#13624` PostToolUse
+hooks receive result + error.
+
+**Not deployed anywhere.** swiftserver serve stays on `1.63.0-13f8dcb68`; the acer still runs our
+`1.63.0` deb. Both upgrades need explicit release. Windows side: NTFS tree re-synced to this tip;
+`build-all-locals.ps1` (no `-SkipEngine`) + dist rebuild commit still pending.
