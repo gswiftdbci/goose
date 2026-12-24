@@ -6,6 +6,7 @@ _**Amended 2026-11-18** (see "2026-11-18 update" section): 1.60.0 rebase + swift
 _**Amended 2026-11-27** (see "2026-11-27 drive move" section): repo relocated G: → F:, webui autostart + working dir repointed, upstream merged post-1.61.1._
 _**Amended 2026-11-29** (see "2026-11-28/29" section): swiftserver goose-server on 1.61.0-cuda with GPU passthrough for voice; gateway intentionally still 1.60.0._
 _**Amended 2026-12-01/02** (see the 2026-12-02 section at the end): fork rebased clean onto upstream 8c075f52d; dibputer engine+desktop deployed to that build; swiftserver GATEWAY moved to the 1.61.0-cuda image WITH its own GPU reservation.
+_**Amended 2026-12-23** (see the 2026-12-23 section at the end): fork rebased onto upstream/main daead165 (1.65.0-dev) with a silent signature break fixed; Dependabot config removed as a fork patch; dist bundle rebuilt; Linux clippy+test gates run; swiftserver fd-exhaustion fixed and gateway disabled.
 
 ## TL;DR for whoever maintains either deployment
 
@@ -808,3 +809,94 @@ hooks receive result + error.
 **Not deployed anywhere.** swiftserver serve stays on `1.63.0-13f8dcb68`; the acer still runs our
 `1.63.0` deb. Both upgrades need explicit release. Windows side: NTFS tree re-synced to this tip;
 `build-all-locals.ps1` (no `-SkipEngine`) + dist rebuild commit still pending.
+
+## 2026-12-23 - rebase onto upstream/main bdaead165 (1.65.0-dev), gates run on Linux, swiftserver fd fix + gateway disabled
+
+**Fork state.** `local/all-fixes` = `c7ec8873c` (pushed to origin). Rebase was
+`git rebase --onto upstream/main v1.64.0 local/all-fixes` - **`--onto` is mandatory here**:
+`v1.64.0` = `360f14ee4` is a github-actions release-bot commit that is NOT an ancestor of
+`main`, so a plain `git rebase upstream/main` replays it and resets `Cargo.toml`/`package.json`
+back to 1.64.0. Post-check: both now read **1.65.0**. 33 patches replayed, zero conflicts.
+Rollback ref: `backup/all-fixes-pre-1650` = `3b8765d0c`. Verified with range-diff:
+**32 identical, 1 adapted**. Followed by `chore(webui): rebuild dist bundle...` = `c7ec8873c`.
+
+**A clean rebase hid a compile break.** Our `configured-model reasoning fallback` patch adds a
+4th param to `enriched_model()` in `crates/goose/src/providers/inventory/mod.rs`; upstream
+`#14184` (replace hardcoded model lists with discovery) **added a new 3-arg call site** in a test
+that our patch never saw. Git merged both sides without conflict and left code that cannot build
+under `--all-targets` - i.e. the failure surfaces only in the clippy/test gate, in `#[cfg(test)]`
+code. Fixed and folded into that commit with `git commit --fixup` + `rebase --autosquash`
+(so the patch still bisects); proof the fold was inert: `git diff <pre-fold>..<post-fold>` empty,
+`cargo fmt -p goose --check` clean. **Lesson: after a zero-conflict rebase, grep every caller of
+any signature our patches widen.**
+
+**Dependabot.** `.github/dependabot.yml` deleted as a fork patch commit (same message as the
+Dec 1 `0003f0bba` on `main`, which never reached `all-fixes`). Upstream had grown it 33 -> 48 lines.
+Being a commit in the series, it now replays on every future rebase automatically.
+
+**Gates - run on swiftserver, in the re-parked `goose-build-cuda-parked`
+(python:3.12-slim-bookworm, 12 CPU).** Source went over as a full git bundle (846 MB,
+`git clone <bundle>`), cloned to `/home/dib/goose-server/home/git/gate1650` =
+`/home/goose/git/gate1650`; toolchain from the bind-mounted `~/.rustup` via
+`RUSTUP_TOOLCHAIN=1.99.0-x86_64-unknown-linux-gnu`; `CARGO_TARGET_DIR` inside the repo;
+`-u 1000` and a scratch `HOME`/`XDG_*` for the test runs (that container's `/home/goose`
+IS the live serve home - do not run tests there as root against it).
+- `cargo clippy --all-targets -- -D warnings` -> **exit 0** (3m54s).
+- `cargo test -p goose --no-fail-fast --features acp-http` -> **2554 passed, 10 failed**, 45 targets.
+  `--features acp-http` matters: without it our own `tests/acp_transport_auth_test.rs` compiles to
+  0 tests and proves nothing. With it: **35 tests ran**.
+- All 10 failures triaged to environment or upstream, **none ours**:
+  - 7 (4x `plugins::tests`, 3x `git_command_security`) = **no `git` in the container**
+    (`unwrap()` on `Os { code: 2, NotFound }`). After `apt-get install git`: 3/3 and 4/4 pass.
+  - 1 (`goose_apps::cache::missing_read_only_cache_entry...`) = **ran as uid 0**; the test chmods
+    its cache dir `0o555` and asserts the file stays absent - root bypasses that. Passes as uid 1000.
+  - 2 (`agents::extension_manager::tests::successful_mutation_is_persisted_when_another_mutation_fails`,
+    from upstream `#14130`; and `subprocess_cleanup::child_process_exits_when_parent_process_dies`)
+    **fail identically on pristine `bdaead165` with no fork patches at all** - reproduced as a control.
+    So upstream ships one test that fails here, and `PR_SET_PDEATHSIG` cannot be validated in this
+    container (relevant: parent-death signal is the safety net for MCP subprocesses).
+- **Windows cannot run this gate.** `cargo check -p goose --all-targets` dies in `aws-lc-sys` 0.47.0:
+  `NASM command not found`, plus `C2146 missing ';' before 'uint8_t'` when run outside `vcvars64.bat`
+  (`INCLUDE` unset). No NASM on the box, no `.hermit\bin`. `aws-lc-sys 0.47.0` was already in our
+  1.64 base, so this is not a rebase regression - but any Windows build must run from an initialized
+  MSVC dev shell with NASM installed, or it will fail the same way.
+
+**Upstream worth remembering from the 48 commits** (a01ae3bfe..bdaead165, no merge commits so no
+security-fork merges this cycle): `#12989` config unique-temp-file + per-file lock (we run THREE
+writers against one shared `config.yaml`); `#14232` `GOOSE_DISABLE_UPDATES`; `#14316` skip Windows
+shims/PATH change in unpackaged builds (same disease as the stale 1.57.0 `goose.exe` on dibputer);
+`#13850` context windows read from `/v1/models` + `#14184` discovery (custom providers on the LAN);
+`#14345` `AcpAgent` extracted to a new `crates/oi-kit-acp` and `#14328` skills decoupled (our
+`acp/mcp_app_proxy.rs`, `acp/transport/`, templates were NOT moved, and nothing upstream touched them);
+`#14301` docs that MCP Apps don't render under claude-acp. Search for `"too many open files"` in the
+upstream repo returns **0 issues**, so the fd finding below is unreported.
+
+**swiftserver fd exhaustion - fixed.** `goose serve` was at **1007 of a 1024 soft nofile**
+(`TooManyOpenFiles` on any tool spawn). Cause: 4 enabled **stdio** extensions (gitmcp via npx,
+pngmeta + mcp-read-pdf via uvx, ork-mcp via python) x ~60 resident sessions = 238 subprocess trees,
+each pinning **3 stdio pipes + 1 pidfd** in the parent (measured by killing one 2-day-idle tree:
+1007 -> 1003, pidfd 238 -> 237, no zombie). Not a leak: `ExtensionManager::release()` is lease-
+refcounted and rmcp kills children on drop - the resident-session LRU is just capped by session
+**count** (`DEFAULT_MAX_SESSIONS = 100`, services.rs:333) with no fd budget and no idle TTL, and a
+client that disconnects without `session/close` keeps its sessions warm (`detach_connection`).
+Docker's 1024 default made it fatal (systemd services here get 524288; an ssh login shell also
+gets 1024, so a native serve would have broken identically).
+Applied + verified: compose `ulimits: nofile 65536/65536`, config `GOOSE_MAX_ACTIVE_AGENTS: 12`,
+serve recreated -> **166/65536 fds, 32 children, 69 procs** (was 1007/238/485), `/status` 200,
+TLS fingerprint unchanged so clients need no re-approval. Correction to an earlier estimate: the
+"6.3 GB reclaimed" was a raw RSS sum over the trees and double-counts shared pages - memory did
+not move (13.0 vs 13.2 GiB).
+**goose-gateway stopped AND disabled** per owner: `docker update --restart=no` on the existing
+container (compose alone is not enough - the live container's `unless-stopped` policy would start it
+at boot) plus `profiles: ["gateway"]` so a plain `docker compose up -d` skips it. Re-enable with
+`docker compose --profile gateway up -d goose-gateway`. Its old `1.61.0-0887c4733` container is
+retained as rollback. Compose backups: `docker-compose.yml.bak-20261223T204449Z-pre-fdfix`,
+`config.yaml.bak-20261223T204449Z-pre-maxagents`. **Not mirrored to fleet-records**: that path is
+under an active exclusive lease (`leases/container-toolset.claimed`) with a pre-commit guard, so the
+mirror is now drifting and needs the lease holder.
+
+**Still open.** serve stays on `1.63.0-13f8dcb68` and the acer on our `1.63.0` deb - both need
+explicit release. The rebuilt dist is **1.65-era**; per the `#14122` warning above, ship it only
+together with an engine bump, not against the 1.63 engine. No Windows engine/desktop artifacts were
+built for 1.65.0. `voice_dictation_provider` on swiftserver was changed by someone else to `model`
+(so the earlier whisper medium->base drop is inert).
