@@ -7,6 +7,7 @@ _**Amended 2026-11-27** (see "2026-11-27 drive move" section): repo relocated G:
 _**Amended 2026-11-29** (see "2026-11-28/29" section): swiftserver goose-server on 1.61.0-cuda with GPU passthrough for voice; gateway intentionally still 1.60.0._
 _**Amended 2026-12-01/02** (see the 2026-12-02 section at the end): fork rebased clean onto upstream 8c075f52d; dibputer engine+desktop deployed to that build; swiftserver GATEWAY moved to the 1.61.0-cuda image WITH its own GPU reservation.
 _**Amended 2026-12-23** (see the 2026-12-23 section at the end): fork rebased onto upstream/main daead165 (1.65.0-dev) with a silent signature break fixed; Dependabot config removed as a fork patch; dist bundle rebuilt; Linux clippy+test gates run; swiftserver fd-exhaustion fixed and gateway disabled.
+_**Amended 2026-12-26** (see the 2026-12-26 section at the end): adopted upstream 250d77def (#14351 ACP step-list rewrite) - base is now 1 commit past daead165, gate re-run green.
 
 ## TL;DR for whoever maintains either deployment
 
@@ -900,3 +901,45 @@ explicit release. The rebuilt dist is **1.65-era**; per the `#14122` warning abo
 together with an engine bump, not against the 1.63 engine. No Windows engine/desktop artifacts were
 built for 1.65.0. `voice_dictation_provider` on swiftserver was changed by someone else to `model`
 (so the earlier whisper medium->base drop is inert).
+
+## 2026-12-26 - adopted upstream/main 250d77def (#14351 ACP step-list rewrite), gate re-run green
+
+**Fork state.** `local/all-fixes` = **`8fa4247b7`**, pushed to origin (force-with-lease). Base is
+`upstream/main` = `250d77def`, one commit past `bdaead165`. Rollback ref:
+`backup/all-fixes-pre-250d77def` = `55f10777a`. 36 patches above the base.
+
+**The one commit was large, so it was verified rather than trusted.** `250d77def feat(acp): run ACP
+agents on their own step list (#14351)` deletes `crates/goose/src/acp/provider.rs` (-2940) in favour
+of a new `acp/agent_session.rs` (+1583), and rewrites `acp/server.rs` (+336), `agents/services.rs`
+(+439), `state_machine_builder.rs` (+83), `agents/provider_manager.rs` (+166, adds
+`manages_own_context` / `thinking_effort_support` / `ptr_eq`). That is squarely our blast radius
+(the desktop and open-terminal both attach over ACP), so I rebased a scratch branch onto it and ran
+the gates before moving the branch.
+
+**Result.** 36 patches replayed with **zero conflicts**; range-diff **36 identical, 0 adapted**.
+Linux gate: `cargo clippy --all-targets -- -D warnings` = **exit 0** (1m04s, warm target) and
+`cargo test -p goose --no-fail-fast --features acp-http` = **2550 passed / 3 failed**, the 3 being
+exactly the already-triaged set (upstream's own #14130 `successful_mutation_is_persisted...` test and
+`subprocess_cleanup::child_process_exits_when_parent_process_dies`, both reproduced failing on
+pristine upstream; plus the `0o555` cache test that only fails because the builder ran as uid 0).
+`plugins::tests` and `git_command_security` are green now that git is installed in the builder.
+
+**Last cycle's trap specifically re-checked, because #14351 edits the same file**
+(`providers/inventory/mod.rs`): it added **no new `enriched_model()` call site**, and our patch did
+not undo its refactor - `refresh_with<F>` is still present and its `Provider` import removal still
+applied. Our ACP wiring is intact too: `acp/transport/mod.rs:274` still merges
+`mcp_app_proxy::routes(secret_key, allow_lan)`, and nothing references the deleted `acp/provider.rs`.
+
+**Two consequences worth knowing.**
+1. **#14351 does not touch session lifecycle** - no changes to `max_sessions`, `keep_resident`,
+   `detach_connection` or `release_tool_session`. The swiftserver fd diagnosis (resident-session LRU
+   capped by count, 4 fds pinned per stdio subprocess, Docker's 1024 default) still stands unchanged.
+2. **The hosted webui dist bundle did not need rebuilding.** #14351 is Rust-only, no `ui/desktop`
+   files, so `c7ec8873c`-era bundle content carries over. Version strings remain **1.65.0**; still no
+   `v1.65.0` tag upstream (latest tag `v1.64.0`, `release/1.65.0` parked at `79bee8496`).
+
+**Not deployed anywhere.** swiftserver serve stays `1.63.0-13f8dcb68` (with the fd ulimits fix and
+the disabled gateway from 2026-12-23) and the acer stays on our `1.63.0` deb. The builder container is
+re-parked; the warm `~gate1650/target` (~37 GB) is being kept for the next build - `/` on swiftserver
+dropped from 125 GB to ~100 GB free over two days from other sessions, so that is the first thing to
+prune if space gets tight.
