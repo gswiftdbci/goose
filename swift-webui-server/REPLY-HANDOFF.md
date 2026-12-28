@@ -943,3 +943,21 @@ the disabled gateway from 2026-12-23) and the acer stays on our `1.63.0` deb. Th
 re-parked; the warm `~gate1650/target` (~37 GB) is being kept for the next build - `/` on swiftserver
 dropped from 125 GB to ~100 GB free over two days from other sessions, so that is the first thing to
 prune if space gets tight.
+
+## 2026-12-28 (CO-MON-LPT99) - adopted PR #13615 (Honk fix) into local/all-fixes
+
+Picked `acd5e4380` + `61554962f` (filipkujawa, PR #13615, fixes #13536: CodeModeView crashes the
+chat renderer on `tool_graph` nodes without `depends_on`) onto the `250d77def` base: auto-merge,
+**zero conflicts, authorship preserved** (`9e3b43937`, `f7191ac6f`). Motivation: the LPT99 bundle
+is stock 1.60.0, the crash destroyed chat transcripts, and upstream closed #13536 `not_planned`
+with the fix still open - same adopt-carried-fix pattern as the wakelock (#14248).
+
+**Gate, honestly: none ran.** CO-MON-LPT99 has no Rust/MSVC/pnpm toolchain. Justification: the two
+commits are verbatim upstream (PR green, 42 checks), the single TSX file auto-merged with no context
+drift, the change is renderer-display-only (`parseToolGraph` normalises malformed nodes; engine
+schema untouched), and the upstream bug is reproduced on our bundle (53 crash-inducing calls in 4
+sessions). The webui dist bundle did not need rebuilding - this is `ui/desktop` only, no webui files.
+
+**Windows rebuild pending**: dibputer remains the canonical win32 build box; LPT99 cannot build
+(no cargo, no VS2022). Until then LPT99 stays 1.60.0 with the DB-level repair
+(scripts/repair-session-toolgraph.py in the hub) covering existing chats.
