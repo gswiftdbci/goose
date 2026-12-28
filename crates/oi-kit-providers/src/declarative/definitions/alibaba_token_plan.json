@@ -1,0 +1,25 @@
+{
+  "name": "alibaba_token_plan",
+  "catalog_provider_id": "alibaba-token-plan",
+  "engine": "openai",
+  "display_name": "Alibaba Token Plan",
+  "description": "Qwen token-plan models via Alibaba's token plan gateway (separate billing from DashScope).",
+  "api_key_env": "ALIBABA_TOKEN_PLAN_API_KEY",
+  "base_url": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
+  "model_doc_link": "https://www.alibabacloud.com/help/en/model-studio/token-plan-overview",
+  "preserves_thinking": true,
+  "dynamic_models": true,
+  "supports_streaming": true,
+  "setup_steps": [
+    "Sign in to the Alibaba Model Studio token plan console",
+    "Create a token plan API key",
+    "Paste the key below"
+  ],
+  "setup": {
+    "category": "model",
+    "setup_method": "single_api_key",
+    "group": "additional",
+    "docs_url": "https://www.alibabacloud.com/help/en/model-studio/token-plan-overview",
+    "aliases": ["alibaba token plan", "qwen token plan", "qwencloud token plan"]
+  }
+}

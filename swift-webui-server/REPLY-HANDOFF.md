@@ -968,3 +968,27 @@ win32 engine + desktop bundle rebuild for the Windows boxes (LPT99 runs stock 1.
 local toolchain there, dibputer stays the canonical win32 builder), then the usual marker-gate +
 provenance-stamp install. Until a Windows build lands, LPT99 covers old chats with the hub's
 `scripts/repair-session-toolgraph.py`.
+
+## 2026-12-28 (LPT99) - feat: Alibaba Token Plan definition so the picker surfaces the token-plan gateway
+
+Root cause of "the alibaba provider uses the wrong URL for the token plan": the Add Provider picker is
+built ONLY from `crates/oi-kit-providers/src/declarative/definitions/*.json` (build.rs `include_dir!`),
+and that dir had exactly one `alibaba.json` - DashScope. The models.dev catalog entry
+`alibaba-token-plan` (correct URL, verified live with our keys: 25 models incl. `qwen4-max`) never
+became a declarative provider, so the only visible option was DashScope.
+
+Added `definitions/alibaba_token_plan.json` (name `alibaba_token_plan`, catalog id
+`alibaba-token-plan`, engine openai, base_url token-plan.maas.qwencloudapi.com/compatible-mode/v1,
+env ALIBABA_TOKEN_PLAN_API_KEY, `dynamic_models: true` so the picker always reflects the live gateway
+list - the fix for the rotted `qwen4-max-preview` default, `preserves_thinking: true`, setup block
+mirroring zai_coding_plan.json).
+
+**Gate honestly: none ran** (no Rust toolchain on this box). JSON parsed; schema field-by-field identical
+to `zai_coding_plan.json`; `dynamic_models` is justified - the OpenAI-compatible `/models` endpoint WORKS
+(25 live models), unlike the anthropic `/apps/anthropic` one that 404s (goose-qwen-tokenplan.md 10-21).
+Build + clippy + a picker smoke test owed on dibputer/swiftserver before fleet rollout.
+
+Deferred: the ANTHROPIC-flavor definition (`/apps/anthropic`, engine anthropic) - it 404s on /models so it
+needs a static `models` list, and the `catalog_provider_id` sharing question (two entries -> one catalog
+id) needs a registry-collision check first. Also note: on LPT99 the anthropic custom-provider JSON was
+deleted today while `active_provider` still references it - fragile until rebuilt.
