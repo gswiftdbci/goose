@@ -15,6 +15,7 @@ pub(crate) mod declarative_providers {
         aihubmix,
         aimlapi,
         alibaba,
+        alibaba_token_plan,
         amazeeai,
         atomic_chat,
         celeris,
