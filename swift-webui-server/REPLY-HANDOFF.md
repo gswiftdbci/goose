@@ -961,3 +961,10 @@ sessions). The webui dist bundle did not need rebuilding - this is `ui/desktop` 
 **Windows rebuild pending**: dibputer remains the canonical win32 build box; LPT99 cannot build
 (no cargo, no VS2022). Until then LPT99 stays 1.60.0 with the DB-level repair
 (scripts/repair-session-toolgraph.py in the hub) covering existing chats.
+
+**GOAL (owner, 2026-12-28): bring the fleet to 1.65.0-dev including all fixes** - `local/all-fixes`
+is the base, now carrying the #13615 Honk fix on top of the `250d77def` adoption. Remaining work:
+win32 engine + desktop bundle rebuild for the Windows boxes (LPT99 runs stock 1.60.0 today; no
+local toolchain there, dibputer stays the canonical win32 builder), then the usual marker-gate +
+provenance-stamp install. Until a Windows build lands, LPT99 covers old chats with the hub's
+`scripts/repair-session-toolgraph.py`.
